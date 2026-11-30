@@ -21,10 +21,14 @@ I wanted to keep several X accounts side by side, so I made this free Windows ap
 - Keep up to 10 account workspaces and view 1, 2, 4, 6, or 10 screens at once, or use tabs.
 - Give each workspace a name and color, then jump between them from the sidebar or with Ctrl+1–9 (Ctrl+0 for the tenth).
 - Drag sidebar items to reorder them, or drag a screen's top bar onto another to swap their positions.
-- Open Home, Notifications, Profile, or Compose in any workspace. Post and attach media manually in X.
+- Open Home, Notifications, Profile, or Compose in any workspace. Publish immediately or attach media from the X page.
 - Maximize a screen when you need room; suspend a workspace when you want to free memory.
 - Use the app in English or Japanese. X's own language follows your X settings.
 - Check for updates on demand. The app opens the GitHub download page if a new version is available; it does not install updates automatically.
+
+### Scheduled posts (experimental)
+
+Open **Scheduled posts** in the top bar to select an account, enter text, and choose a local date and time. Scheduling supports text only, and posts are processed while the app is running. The feature operates X's compose screen and may stop working if X changes it. Posting to a live X account has yet to be verified.
 
 ## Start using it
 

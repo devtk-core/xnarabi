@@ -1,9 +1,12 @@
+import type { ScheduledInput } from '../shared/scheduled';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Account, Action, Language, Layout, Rect, Snapshot } from '../shared/model';
 import type { UpdateCheck } from '../shared/updates';
 
 const api = {
   snapshot: (): Promise<Snapshot> => ipcRenderer.invoke('snapshot'),
+  addScheduled: (input: ScheduledInput): Promise<Snapshot> => ipcRenderer.invoke('scheduled:add', input),
+  deleteScheduled: (id: string): Promise<Snapshot> => ipcRenderer.invoke('scheduled:delete', id),
   checkUpdates: (): Promise<UpdateCheck> => ipcRenderer.invoke('updates:check'),
   openReleasePage: (): Promise<void> => ipcRenderer.invoke('updates:open'),
   saveAccount: (account: Partial<Account>) => ipcRenderer.invoke('account:save', account),

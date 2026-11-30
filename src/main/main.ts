@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isUuid, languageFromLocale, normalizeSettings, partitionFor, safeExternalUrl, safeXUrl, validateAccount, visibleIds, type Account, type Action, type Language, type Layout, type Rect, type Settings, type Snapshot, type ViewStatus } from '../shared/model';
+import { nextDueScheduledPost, normalizeScheduledPosts, validateScheduledInput, type ScheduledPost } from '../shared/scheduled';
 import { isTrustedUiUrl, xNavigationDecision } from './security';
 import { updateFromRelease, type UpdateCheck } from '../shared/updates';
 import { LEGACY_USER_DATA_DIRECTORY } from '../shared/identity';
@@ -24,6 +25,10 @@ app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 let win: BrowserWindow;
 let settings: Settings;
 let settingsPath: string;
+let scheduledPath: string;
+let scheduled: ScheduledPost[] = [];
+let scheduledTimer: NodeJS.Timeout | undefined;
+let processingScheduled = false;
 let trustedUiUrl: string;
 const views = new Map<string, WebContentsView>();
 const suspended = new Set<string>();
@@ -69,12 +74,19 @@ function saveNow() {
   writeFileSync(tmp, JSON.stringify(settings, null, 2), 'utf8');
   renameSync(tmp, settingsPath);
 }
+function saveScheduled(posts: ScheduledPost[]) {
+  const tmp = scheduledPath + '.tmp';
+  writeFileSync(tmp, JSON.stringify(posts, null, 2), 'utf8');
+  renameSync(tmp, scheduledPath);
+  scheduled = posts;
+  broadcast();
+}
 function status(id: string): ViewStatus {
   if (suspended.has(id)) return 'suspended';
   if (!views.has(id)) return 'unloaded';
   return visibleIds(settings).includes(id) ? 'visible' : 'hidden';
 }
-function snapshot(): Snapshot { return { settings, statuses: Object.fromEntries(settings.accounts.map(a => [a.id, status(a.id)])) }; }
+function snapshot(): Snapshot { return { settings, scheduled, statuses: Object.fromEntries(settings.accounts.map(a => [a.id, status(a.id)])) }; }
 function broadcast() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
 function accountFor(id: unknown): Account {
   if (!isUuid(id)) throw new Error('INVALID_ID');
@@ -100,7 +112,7 @@ function cleanupView(id: string) {
   rects.delete(id);
   save();
 }
-function createView(account: Account): WebContentsView {
+function createXView(account: Account): WebContentsView {
   const view = new WebContentsView({ webPreferences: { partition: partitionFor(account.id), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, javascript: true, webviewTag: false } });
   const wc = view.webContents;
   wc.setZoomFactor(account.zoom);
@@ -124,6 +136,12 @@ function createView(account: Account): WebContentsView {
   wc.on('will-redirect', event => {
     if (xNavigationDecision(event.url, event.isMainFrame, true) !== 'allow') event.preventDefault();
   });
+  return view;
+}
+
+function createView(account: Account): WebContentsView {
+  const view = createXView(account);
+  const wc = view.webContents;
   wc.on('did-navigate', (_event, url) => { if (safeXUrl(url)) { account.lastUrl = url; save(); } });
   wc.on('did-navigate-in-page', (_event, url, isMainFrame) => { if (isMainFrame && safeXUrl(url)) { account.lastUrl = url; save(); } });
   wc.on('before-input-event', (event, input) => handleShortcut(event, input));
@@ -133,6 +151,102 @@ function createView(account: Account): WebContentsView {
   void wc.loadURL(account.lastUrl && safeXUrl(account.lastUrl) ? account.lastUrl : 'https://x.com/home');
   broadcast();
   return view;
+}
+// This function is serialized into the isolated temporary X view.
+async function submitScheduledText(text: string): Promise<string | undefined> {
+  const textareaSelector = '[data-testid="tweetTextarea_0"]';
+  const findTextarea = () => document.querySelector<HTMLElement>(textareaSelector);
+  const loggedOut = () => /^\/(?:login|i\/flow\/login)(?:\/|$)/.test(location.pathname);
+  async function poll<T>(check: () => T | undefined, timeout: number): Promise<T | undefined> {
+    const deadline = performance.now() + timeout;
+    do {
+      if (loggedOut()) return undefined;
+      const value = check();
+      if (value !== undefined) return value;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    } while (performance.now() < deadline);
+  }
+
+  const input = await poll(() => findTextarea() ?? undefined, 15000);
+  if (!input) return loggedOut() ? 'NOT_LOGGED_IN' : 'COMPOSER_TIMEOUT';
+  if (input.textContent?.trim()) return 'COMPOSER_NOT_EMPTY';
+  const dialog = input.closest('[role="dialog"]');
+  input.focus();
+  if (!document.execCommand('insertText', false, text) || !input.textContent?.trim()) return 'INSERT_FAILED';
+
+  const button = await poll(() => {
+    const candidate = (dialog ?? document).querySelector<HTMLElement>('[data-testid="tweetButton"]');
+    if (input.isConnected && input.textContent?.trim() && candidate &&
+        !candidate.matches(':disabled') && candidate.getAttribute('aria-disabled') !== 'true') return candidate;
+  }, 10000);
+  if (!button) return loggedOut() ? 'NOT_LOGGED_IN' : 'POST_BUTTON_TIMEOUT';
+
+  button.click();
+  const cleared = await poll(() => {
+    const current = dialog ? dialog.querySelector(textareaSelector) : findTextarea();
+    if ((dialog && !dialog.isConnected) || !current?.textContent?.trim()) return true;
+  }, 15000);
+  return cleared ? undefined : loggedOut() ? 'NOT_LOGGED_IN' : 'CONFIRMATION_TIMEOUT';
+}
+
+async function postScheduled(account: Account, text: string): Promise<string | undefined> {
+  const view = createXView(account);
+  const wc = view.webContents;
+  let timer: NodeJS.Timeout | undefined;
+  let loaded = false;
+  try {
+    wc.setBackgroundThrottling(false);
+    let resetTimeout: (reason: string, delay: number) => void = () => {};
+    const timeout = new Promise<string>(resolve => {
+      resetTimeout = (reason, delay) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => resolve(reason), delay);
+      };
+      resetTimeout('LOAD_TIMEOUT', 30000);
+    });
+    return await Promise.race([
+      (async () => {
+        await wc.loadURL('https://x.com/compose/post');
+        const { pathname } = new URL(wc.getURL());
+        if (/^\/(?:login|i\/flow\/login)(?:\/|$)/.test(pathname)) return 'NOT_LOGGED_IN';
+        loaded = true;
+        resetTimeout('AUTOMATION_TIMEOUT', 45000);
+        return await wc.executeJavaScript(`(${submitScheduledText.toString()})(${JSON.stringify(text)})`) as string | undefined;
+      })(),
+      timeout
+    ]);
+  } catch {
+    return loaded ? 'AUTOMATION_FAILED' : 'LOAD_FAILED';
+  } finally {
+    clearTimeout(timer);
+    if (!wc.isDestroyed()) wc.close();
+  }
+}
+
+async function processScheduled() {
+  if (processingScheduled) return;
+  const post = nextDueScheduledPost(scheduled, Date.now());
+  if (!post) return;
+
+  processingScheduled = true;
+  try {
+    const replace = (result: ScheduledPost) => saveScheduled(scheduled.map(item => item.id === post.id ? result : item));
+    const posting: ScheduledPost = { ...post, status: 'posting', error: undefined };
+    replace(posting);
+    const account = settings.accounts.find(item => item.id === post.accountId);
+    let error: string | undefined;
+    if (!account) error = 'ACCOUNT_NOT_FOUND';
+    else if (suspended.has(account.id)) error = 'SUSPENDED';
+    else {
+      try { error = await postScheduled(account, post.text); }
+      catch { error = 'AUTOMATION_FAILED'; }
+    }
+    replace({ ...posting, status: error ? 'failed' : 'done', error });
+  } catch (error) {
+    console.error('Could not save the scheduled posts queue', error);
+  } finally {
+    processingScheduled = false;
+  }
 }
 function reconcile() {
   const visible = new Set(visibleIds(settings));
@@ -184,6 +298,21 @@ async function runAction(id: string, action: Action) {
 }
 function installIpc() {
   ipcMain.handle('snapshot', e => { guard(e); return snapshot(); });
+  ipcMain.handle('scheduled:add', (e, input: unknown) => {
+    guard(e);
+    const valid = validateScheduledInput(input);
+    accountFor(valid.accountId);
+    saveScheduled([...scheduled, { ...valid, id: randomUUID(), createdAt: Date.now(), status: 'pending' }]);
+    return snapshot();
+  });
+  ipcMain.handle('scheduled:delete', (e, id: unknown) => {
+    guard(e);
+    if (!isUuid(id) || !scheduled.some(post => post.id === id && post.status === 'pending')) {
+      throw new Error('INVALID_SCHEDULED_DELETE');
+    }
+    saveScheduled(scheduled.filter(post => post.id !== id));
+    return snapshot();
+  });
   ipcMain.handle('updates:check', e => { guard(e); return checkUpdates(); });
   ipcMain.handle('updates:open', async e => { guard(e); await shell.openExternal(RELEASE_PAGE); });
   ipcMain.handle('account:save', (e, input: unknown) => {
@@ -265,7 +394,24 @@ app.whenReady().then(() => {
   settingsPath = join(app.getPath('userData'), 'settings.json');
   const systemLanguage = languageFromLocale(app.getLocale());
   try { settings = normalizeSettings(JSON.parse(readFileSync(settingsPath, 'utf8')), systemLanguage); } catch { settings = normalizeSettings(null, systemLanguage); }
+  scheduledPath = join(app.getPath('userData'), 'scheduled-posts.json');
+  try { scheduled = normalizeScheduledPosts(JSON.parse(readFileSync(scheduledPath, 'utf8'))); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Could not read the scheduled posts queue', error);
+  }
+  if (scheduled.some(post => post.status === 'posting')) {
+    const recovered = scheduled.map(post => post.status === 'posting'
+      ? { ...post, status: 'failed' as const, error: 'INTERRUPTED' }
+      : post);
+    try { saveScheduled(recovered); }
+    catch (error) {
+      scheduled = recovered;
+      console.error('Could not save the recovered scheduled posts queue', error);
+    }
+  }
   installIpc(); createWindow();
+  scheduledTimer = setInterval(() => void processScheduled(), 20000);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { clearInterval(scheduledTimer); });

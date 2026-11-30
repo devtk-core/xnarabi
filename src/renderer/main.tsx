@@ -15,6 +15,7 @@ const colors = ['#33c2a5','#4e9af1','#b78cf6','#f3a35c','#ef6f86','#d6c65e','#5b
 
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [showScheduled, setShowScheduled] = useState(false);
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
   const [maximized, setMaximized] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -48,7 +49,7 @@ function App() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rects: Record<string, Rect> = {};
-        for (const id of editing ? [] : ids) {
+        for (const id of editing || showScheduled ? [] : ids) {
           const el = bodyRefs.current[id]; if (!el) continue;
           const r = el.getBoundingClientRect();
           rects[id] = { x: r.x, y: r.y, width: r.width, height: r.height };
@@ -60,7 +61,7 @@ function App() {
     for (const id of ids) if (bodyRefs.current[id]) observer.observe(bodyRefs.current[id]!);
     window.addEventListener('resize', send); send();
     return () => { observer.disconnect(); window.removeEventListener('resize', send); cancelAnimationFrame(frame); };
-  }, [snapshot?.settings.layout, snapshot?.settings.selectedId, snapshot?.settings.sidebarCollapsed, snapshot?.settings.accounts.length, snapshot?.settings.language, maximized, editing, ids.join('|')]);
+  }, [snapshot?.settings.layout, snapshot?.settings.selectedId, snapshot?.settings.sidebarCollapsed, snapshot?.settings.accounts.length, snapshot?.settings.language, maximized, editing, showScheduled, ids.join('|')]);
 
   async function call<T>(request: () => Promise<T>) {
     try { setError(''); return await request(); }
@@ -130,7 +131,7 @@ function App() {
       {!settings.sidebarCollapsed && <div className="sidebar-footer"><span>{t.shortcutSwitch}</span><span>{t.shortcutReload}</span></div>}
     </aside>
     <main className="main">
-      <header className="topbar"><div className="heading"><strong>{t.workspace}</strong><span>{ordered.length ? t.accountCount(ordered.length) : t.startByAdding}</span></div><div className="layouts">{(Object.keys(t.layouts) as Layout[]).map(l => <button key={l} className={settings.layout===l && !maximized ? 'active' : ''} onClick={() => void changeLayout(l)}>{t.layouts[l]}</button>)}</div><button className="update-button" title={t.checkUpdates} aria-label={t.checkUpdates} disabled={checkingUpdate} onClick={() => void checkUpdates()}>{checkingUpdate ? t.checkingUpdates : t.checkUpdates}</button><button className="language-toggle" title={t.languageSwitch} aria-label={t.languageSwitch} onClick={() => void call(() => window.workspace.language(language === 'ja' ? 'en' : 'ja'))}>{language === 'ja' ? 'EN' : '日本語'}</button>{maximized && <button className="restore" onClick={() => setMaximized(null)}>{t.restoreSplit}　Esc</button>}</header>
+      <header className="topbar"><div className="heading"><strong>{t.workspace}</strong><span>{ordered.length ? t.accountCount(ordered.length) : t.startByAdding}</span></div><div className="layouts">{(Object.keys(t.layouts) as Layout[]).map(l => <button key={l} className={settings.layout===l && !maximized ? 'active' : ''} onClick={() => void changeLayout(l)}>{t.layouts[l]}</button>)}</div><button className="scheduled-button" onClick={() => setShowScheduled(true)}>{t.scheduled.title}</button><button className="update-button" title={t.checkUpdates} aria-label={t.checkUpdates} disabled={checkingUpdate} onClick={() => void checkUpdates()}>{checkingUpdate ? t.checkingUpdates : t.checkUpdates}</button><button className="language-toggle" title={t.languageSwitch} aria-label={t.languageSwitch} onClick={() => void call(() => window.workspace.language(language === 'ja' ? 'en' : 'ja'))}>{language === 'ja' ? 'EN' : '日本語'}</button>{maximized && <button className="restore" onClick={() => setMaximized(null)}>{t.restoreSplit}　Esc</button>}</header>
       {update && <div className="update-notice" role="status"><span>{update.status === 'available' ? t.updateAvailable(update.latestVersion!) : update.status === 'current' ? t.upToDate(update.currentVersion) : t.updateUnavailable}</span>{update.status !== 'current' && <button onClick={() => void call(() => window.workspace.openReleasePage())}>{t.openReleasePage}</button>}<button className="update-dismiss" aria-label={t.dismissUpdate} title={t.dismissUpdate} onClick={() => setUpdate(null)}>×</button></div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
       {ordered.length === 0 ? <div className="empty"><div className="empty-symbol"><img src={brandIcon} alt="" /></div><h1>{t.emptyTitle}</h1><p>{t.emptyDescription}</p><button className="primary" onClick={() => setEditing('new')}>＋ {t.addSlot}</button></div> :
@@ -143,8 +144,83 @@ function App() {
         </section>;
       })}</div>}
     </main>
+    {showScheduled && <ScheduledEditor accounts={ordered} snapshot={snapshot} language={language} onClose={() => setShowScheduled(false)} />}
     {editing && <Editor key={editing==='new'?'new':editing.id} account={editing==='new'?null:editing} language={language} busy={busy} onClose={() => setEditing(null)} onSave={async data => {setBusy(true); const result = await call(() => window.workspace.saveAccount(data)); setBusy(false); if(result) setEditing(null);}} onDelete={editing==='new'?undefined:() => void deleteAccount(editing)} onMove={editing==='new'?undefined:(delta) => void move(editing.id,delta)} onSuspend={editing==='new'?undefined:() => {void suspend(editing);setEditing(null);}} onResume={editing==='new'?undefined:() => {void call(() => window.workspace.resume(editing.id));setEditing(null);}} isSuspended={editing!=='new' && snapshot.statuses[editing.id]==='suspended'} />}
   </div>;
+}
+
+function ScheduledEditor({ accounts, snapshot, language, onClose }: {
+  accounts: Account[]; snapshot: Snapshot; language: Language; onClose: () => void;
+}) {
+  const t = copy[language];
+  const labels = t.scheduled;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [accountId, setAccountId] = useState(snapshot.settings.selectedId ?? '');
+  const [text, setText] = useState('');
+  const [time, setTime] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const remaining = 280 - [...text.trim()].length;
+  const scheduledAt = new Date(time).getTime();
+  const selectedAccount = accounts.find(account => account.id === accountId);
+
+  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+
+  async function mutate(request: () => Promise<Snapshot>) {
+    setBusy(true);
+    setError('');
+    try { await request(); return true; }
+    catch (error) { setError(errorText(error, language)); return false; }
+    finally { setBusy(false); }
+  }
+
+  async function add(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || !selectedAccount || remaining < 0 || remaining === 280 || !Number.isFinite(scheduledAt)) return;
+    if (await mutate(() => window.workspace.addScheduled({ accountId, text, scheduledAt }))) {
+      setText('');
+      setTime('');
+    }
+  }
+
+  const posts = [...snapshot.scheduled].sort((a, b) => a.scheduledAt - b.scheduledAt);
+  return <dialog ref={dialog} className="modal scheduled-modal" aria-labelledby="scheduled-title" onClose={onClose}>
+    <div className="modal-heading">
+      <h2 id="scheduled-title">{labels.title}</h2>
+      <button type="button" className="icon-button" aria-label={t.dismissUpdate} onClick={onClose}>×</button>
+    </div>
+    <p className="scheduled-note">{labels.experimental} {labels.appMustRun}</p>
+    <form onSubmit={add}>
+      <label>{labels.account}
+        <select required value={selectedAccount?.id ?? ''} onChange={event => setAccountId(event.target.value)}>
+          <option value="" disabled>{labels.chooseAccount}</option>
+          {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+        </select>
+      </label>
+      <label>{labels.text}
+        <textarea rows={3} required value={text} aria-describedby="scheduled-remaining" onChange={event => setText(event.target.value)} />
+      </label>
+      <small id="scheduled-remaining">{labels.remaining(remaining)}</small>
+      <label>{labels.time}
+        <input type="datetime-local" required value={time} onChange={event => setTime(event.target.value)} />
+      </label>
+      <div className="modal-footer">
+        <button className="primary" type="submit" disabled={busy || !selectedAccount || remaining < 0 || remaining === 280 || !Number.isFinite(scheduledAt)}>{labels.add}</button>
+      </div>
+    </form>
+    {error && <div className="error" role="alert">{error}</div>}
+    {posts.length === 0 ? <p className="scheduled-note">{labels.empty}</p> :
+      <ul className="scheduled-list" aria-label={labels.title}>
+        {posts.map(post => <li key={post.id}>
+          <div>
+            <div>{new Date(post.scheduledAt).toLocaleString(language)} · {accounts.find(account => account.id === post.accountId)?.name ?? t.errors.ACCOUNT_NOT_FOUND}</div>
+            <p className="scheduled-preview">{post.text}</p>
+            <small>{labels.status[post.status]}{post.error && ` (${t.errors[post.error] ?? post.error})`}</small>
+          </div>
+          {post.status === 'pending' && <button type="button" disabled={busy} onClick={() => void mutate(() => window.workspace.deleteScheduled(post.id))}>{t.delete}</button>}
+        </li>)}
+      </ul>}
+  </dialog>;
 }
 
 function Editor({account,language,busy,onClose,onSave,onDelete,onMove,onSuspend,onResume,isSuspended}:{account:Account|null;language:Language;busy:boolean;onClose:()=>void;onSave:(data:Partial<Account>)=>void;onDelete?:()=>void;onMove?:(delta:number)=>void;onSuspend?:()=>void;onResume?:()=>void;isSuspended:boolean}) {

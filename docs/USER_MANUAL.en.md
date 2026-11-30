@@ -12,6 +12,7 @@ For development and build instructions, see the [technical guide](TECHNICAL.md).
 - [Getting started](#getting-started)
 - [Interface and basic controls](#interface-and-basic-controls)
 - [Managing workspaces](#managing-workspaces)
+- [Scheduled posts](#scheduled-posts-experimental)
 - [Updating](#updating)
 - [Uninstalling](#uninstalling)
 - [Security and limitations](#security-and-limitations)
@@ -78,6 +79,12 @@ Use the **EN / 日本語** button at the upper right to switch the app language.
 
 Previously loaded views may remain in memory when switching layouts or workspaces so that their pages are preserved. As a rough guide, each X view uses about 100–200 MB; eight visible views used approximately 1.4 GB for the whole app in one test. Actual usage varies with content and video. Suspend unused workspaces after saving drafts to reduce memory use.
 
+## Scheduled posts (experimental)
+
+Sign in to X in the workspace you want to use. Open **Scheduled posts** in the top bar, choose the account, enter the text and a local date and time, then select **Schedule**. The list shows each post's status and lets you delete pending posts.
+
+Scheduling supports text only. Due posts are processed while the app is running. Changes to X's compose screen may prevent the feature from working. Posting to a live X account has yet to be verified.
+
 ## Updating
 
 Xnarabi **does not update automatically**. Click **Check for updates** at the top of the window to retrieve public GitHub release information. If a new version is available, select **Open GitHub Releases** and download the executable manually. You can also visit the release page directly if the check fails.
@@ -94,7 +101,7 @@ Settings and X session data may remain in your Windows user profile. **Only if y
 
 ## Security and limitations
 
-- Each workspace displays the official X website. Xnarabi uses neither the X API nor its own server and has no automated posting feature. It does not separately collect or store passwords or authentication tokens. Sign in directly on X.
+- Each workspace displays the official X website. Xnarabi uses neither the X API nor its own server. It does not separately collect or store passwords or authentication tokens. Sign in directly on X.
 - Browser storage is isolated per workspace. Cookies and other data are stored under your Windows user profile. Protect your Windows account, especially on shared computers.
 - Non-X links open in your regular browser. X pop-ups are handled in the same workspace. External authentication and features depending on pop-up windows may not work.
 - Xnarabi does not grant camera, microphone or screen-sharing permissions. This may affect features such as X Spaces. Attach images and videos manually on X.

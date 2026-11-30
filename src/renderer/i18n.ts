@@ -1,3 +1,4 @@
+import type { ScheduledPost } from '../shared/scheduled';
 import type { Action, Language, Layout } from '../shared/model';
 
 type Copy = {
@@ -17,6 +18,11 @@ type Copy = {
   dragToReorder: string; dragToSwap: string;
   checkUpdates: string; checkingUpdates: string; updateAvailable: (version: string) => string;
   upToDate: (version: string) => string; updateUnavailable: string; openReleasePage: string; dismissUpdate: string;
+  scheduled: {
+    title: string; account: string; chooseAccount: string; text: string; time: string;
+    remaining: (count: number) => string; add: string; empty: string;
+    appMustRun: string; experimental: string; status: Record<ScheduledPost['status'], string>;
+  };
   errors: Record<string, string>;
 };
 
@@ -42,7 +48,13 @@ export const copy: Record<Language, Copy> = {
     upToDate:version=>`最新版です（${version}）。`,
     updateUnavailable:'更新情報を取得できませんでした。リポジトリが非公開の場合は、GitHubにログインして確認してください。',
     openReleasePage:'GitHub Releasesを開く', dismissUpdate:'閉じる',
-    errors: {INVALID_SETTINGS:'設定が不正です',INVALID_ID:'アカウントIDが不正です',ACCOUNT_NOT_FOUND:'アカウントが見つかりません',INVALID_SENDER:'IPCの送信元が不正です',INVALID_ACTION:'操作が不正です',SUSPENDED:'休止中の画面を復帰してください',ACCOUNT_LIMIT:'管理枠は最大10個です',INVALID_DELETE:'削除指定が不正です',INVALID_ORDER:'並び順が不正です',INVALID_LAYOUT:'表示形式が不正です',INVALID_NAME:'表示名は1～60文字で入力してください',INVALID_HANDLE:'ユーザーIDは英数字と_の15文字以内で入力してください',INVALID_COLOR:'識別色が不正です',INVALID_ZOOM:'ズームは50～200%にしてください',INVALID_LANGUAGE:'言語設定が不正です'}
+    scheduled: {
+      title:'予約投稿', account:'アカウント', chooseAccount:'アカウントを選択', text:'本文', time:'投稿日時（端末の現地時刻）',
+      remaining:count=>count < 0 ? `${-count}文字超過` : `残り${count}文字`, add:'予約する', empty:'予約投稿はありません',
+      appMustRun:'アプリが起動していないと投稿されません。', experimental:'実験的機能です。',
+      status:{pending:'予約中', posting:'投稿中', done:'完了', failed:'失敗'}
+    },
+    errors: {INVALID_POST_TEXT:'本文は1～280文字で入力してください',INVALID_SCHEDULED_TIME:'有効な投稿日時を指定してください',INVALID_SCHEDULED_DELETE:'予約中の投稿のみ削除できます',INVALID_SETTINGS:'設定が不正です',INVALID_ID:'アカウントIDが不正です',ACCOUNT_NOT_FOUND:'アカウントが見つかりません',INVALID_SENDER:'IPCの送信元が不正です',INVALID_ACTION:'操作が不正です',SUSPENDED:'休止中の画面を復帰してください',ACCOUNT_LIMIT:'管理枠は最大10個です',INVALID_DELETE:'削除指定が不正です',INVALID_ORDER:'並び順が不正です',INVALID_LAYOUT:'表示形式が不正です',INVALID_NAME:'表示名は1～60文字で入力してください',INVALID_HANDLE:'ユーザーIDは英数字と_の15文字以内で入力してください',INVALID_COLOR:'識別色が不正です',INVALID_ZOOM:'ズームは50～200%にしてください',INVALID_LANGUAGE:'言語設定が不正です'}
   },
   en: {
     layouts: {single:'Single',two:'2 panes',four:'4 panes',six:'6 panes',ten:'10 panes',tabs:'Tabs'},
@@ -65,7 +77,13 @@ export const copy: Record<Language, Copy> = {
     upToDate:version=>`You're up to date (${version}).`,
     updateUnavailable:'Could not check for updates. If the repository is private, sign in to GitHub to check.',
     openReleasePage:'Open GitHub Releases', dismissUpdate:'Dismiss',
-    errors: {INVALID_SETTINGS:'Invalid settings',INVALID_ID:'Invalid account ID',ACCOUNT_NOT_FOUND:'Account not found',INVALID_SENDER:'Invalid IPC sender',INVALID_ACTION:'Invalid action',SUSPENDED:'Resume this workspace first',ACCOUNT_LIMIT:'You can add up to 10 workspaces',INVALID_DELETE:'Invalid deletion option',INVALID_ORDER:'Invalid account order',INVALID_LAYOUT:'Invalid layout',INVALID_NAME:'Enter a display name of 1–60 characters',INVALID_HANDLE:'The X handle must be up to 15 letters, numbers, or underscores',INVALID_COLOR:'Invalid color',INVALID_ZOOM:'Zoom must be between 50% and 200%',INVALID_LANGUAGE:'Invalid language'}
+    scheduled: {
+      title:'Scheduled posts', account:'Account', chooseAccount:'Choose an account', text:'Post text', time:'Post time (local time)',
+      remaining:count=>count < 0 ? `${-count} characters over the limit` : `${count} characters left`, add:'Schedule', empty:'No scheduled posts',
+      appMustRun:'Posts are only sent while the app is running.', experimental:'This is an experimental feature.',
+      status:{pending:'Scheduled', posting:'Posting', done:'Completed', failed:'Failed'}
+    },
+    errors: {INVALID_POST_TEXT:'Enter 1–280 characters',INVALID_SCHEDULED_TIME:'Enter a valid post time',INVALID_SCHEDULED_DELETE:'Only pending posts can be deleted',INVALID_SETTINGS:'Invalid settings',INVALID_ID:'Invalid account ID',ACCOUNT_NOT_FOUND:'Account not found',INVALID_SENDER:'Invalid IPC sender',INVALID_ACTION:'Invalid action',SUSPENDED:'Resume this workspace first',ACCOUNT_LIMIT:'You can add up to 10 workspaces',INVALID_DELETE:'Invalid deletion option',INVALID_ORDER:'Invalid account order',INVALID_LAYOUT:'Invalid layout',INVALID_NAME:'Enter a display name of 1–60 characters',INVALID_HANDLE:'The X handle must be up to 15 letters, numbers, or underscores',INVALID_COLOR:'Invalid color',INVALID_ZOOM:'Zoom must be between 50% and 200%',INVALID_LANGUAGE:'Invalid language'}
   }
 };
 
