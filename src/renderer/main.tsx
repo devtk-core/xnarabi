@@ -158,11 +158,17 @@ function ScheduledEditor({ accounts, snapshot, language, onClose }: {
   const [accountId, setAccountId] = useState(snapshot.settings.selectedId ?? '');
   const [text, setText] = useState('');
   const [time, setTime] = useState('');
+  const [ruleAccountId, setRuleAccountId] = useState(snapshot.settings.selectedId ?? '');
+  const [ruleName, setRuleName] = useState('');
+  const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
+  const [bulkText, setBulkText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const remaining = 280 - [...text.trim()].length;
   const scheduledAt = new Date(time).getTime();
   const selectedAccount = accounts.find(account => account.id === accountId);
+  const ruleAccount = accounts.find(account => account.id === ruleAccountId);
 
   useLayoutEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -183,6 +189,15 @@ function ScheduledEditor({ accounts, snapshot, language, onClose }: {
     }
   }
 
+  async function addRule(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy || !ruleAccount) return;
+    if (await mutate(() => window.workspace.addScheduledRule({ accountId: ruleAccountId, name: ruleName, startTime, endTime, bulkText }))) {
+      setRuleName('');
+      setBulkText('');
+    }
+  }
+
   const posts = [...snapshot.scheduled].sort((a, b) => a.scheduledAt - b.scheduledAt);
   return <dialog ref={dialog} className="modal scheduled-modal" aria-labelledby="scheduled-title" onClose={onClose}>
     <div className="modal-heading">
@@ -190,6 +205,12 @@ function ScheduledEditor({ accounts, snapshot, language, onClose }: {
       <button type="button" className="icon-button" aria-label={t.dismissUpdate} onClick={onClose}>×</button>
     </div>
     <p className="scheduled-note">{labels.experimental} {labels.appMustRun}</p>
+    <label className="scheduled-toggle">
+      <input type="checkbox" checked={snapshot.backgroundEnabled} disabled={busy} aria-describedby="scheduled-background-hint"
+        onChange={event => { const enabled = event.target.checked; void mutate(() => window.workspace.setScheduledBackground(enabled)); }} />
+      {labels.background}
+    </label>
+    <p id="scheduled-background-hint" className="scheduled-note">{labels.backgroundHint}</p>
     <form onSubmit={add}>
       <label>{labels.account}
         <select required value={selectedAccount?.id ?? ''} onChange={event => setAccountId(event.target.value)}>
@@ -208,7 +229,58 @@ function ScheduledEditor({ accounts, snapshot, language, onClose }: {
         <button className="primary" type="submit" disabled={busy || !selectedAccount || remaining < 0 || remaining === 280 || !Number.isFinite(scheduledAt)}>{labels.add}</button>
       </div>
     </form>
-    {error && <div className="error" role="alert">{error}</div>}
+    <section className="scheduled-queues" aria-labelledby="scheduled-queues-title">
+      <h3 id="scheduled-queues-title">{labels.queues}</h3>
+      <form onSubmit={addRule}>
+        <label>{labels.account}
+          <select required value={ruleAccount?.id ?? ''} onChange={event => setRuleAccountId(event.target.value)}>
+            <option value="" disabled>{labels.chooseAccount}</option>
+            {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+          </select>
+        </label>
+        <label>{labels.queueName}
+          <input required value={ruleName} onChange={event => setRuleName(event.target.value)} />
+        </label>
+        <div className="scheduled-window">
+          <label>{labels.startTime}
+            <input type="time" required value={startTime} onChange={event => setStartTime(event.target.value)} />
+          </label>
+          <label>{labels.endTime}
+            <input type="time" required value={endTime} onChange={event => setEndTime(event.target.value)} />
+          </label>
+        </div>
+        <label>{labels.text}
+          <textarea rows={5} required value={bulkText} aria-describedby="scheduled-bulk-hint" onChange={event => setBulkText(event.target.value)} />
+        </label>
+        <p className="scheduled-note" id="scheduled-bulk-hint">{labels.bulkHint}</p>
+        <div className="modal-footer">
+          <button className="primary" type="submit" disabled={busy || !ruleAccount}>{labels.createQueue}</button>
+        </div>
+      </form>
+      <ul className="scheduled-list" aria-labelledby="scheduled-queues-title">
+        {snapshot.rules.map(rule => {
+          const account = accounts.find(item => item.id === rule.accountId);
+          return <li key={rule.id}>
+            <div>
+              <strong>{rule.name}</strong>
+              <div>{account ? account.name + (account.handle ? ` (@${account.handle})` : '') : t.errors.ACCOUNT_NOT_FOUND}</div>
+              <small>{rule.startTime}–{rule.endTime} · {labels.queueProgress(rule.nextIndex, rule.texts.length)}</small>
+              <div><small>{labels.nextRun} {rule.nextRunAt === null ? '—' : new Date(rule.nextRunAt).toLocaleString(language)}</small></div>
+            </div>
+            <div className="scheduled-rule-actions">
+              <label className="scheduled-toggle">
+                <input type="checkbox" checked={rule.enabled} disabled={busy || rule.nextIndex >= rule.texts.length}
+                  aria-label={`${labels.enabled} ${rule.name}`}
+                  onChange={event => { const enabled = event.target.checked; void mutate(() => window.workspace.setScheduledRuleEnabled(rule.id, enabled)); }} />
+                {labels.enabled}
+              </label>
+              <button type="button" disabled={busy} aria-label={`${t.delete} ${rule.name}`}
+                onClick={() => { if (confirm(labels.deleteQueue(rule.name))) void mutate(() => window.workspace.deleteScheduledRule(rule.id)); }}>{t.delete}</button>
+            </div>
+          </li>;
+        })}
+      </ul>
+    </section>
     {posts.length === 0 ? <p className="scheduled-note">{labels.empty}</p> :
       <ul className="scheduled-list" aria-label={labels.title}>
         {posts.map(post => <li key={post.id}>
@@ -220,6 +292,7 @@ function ScheduledEditor({ accounts, snapshot, language, onClose }: {
           {post.status === 'pending' && <button type="button" disabled={busy} onClick={() => void mutate(() => window.workspace.deleteScheduled(post.id))}>{t.delete}</button>}
         </li>)}
       </ul>}
+    {error && <div className="error scheduled-error" role="alert">{error}</div>}
   </dialog>;
 }
 

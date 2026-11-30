@@ -28,7 +28,11 @@ I wanted to keep several X accounts side by side, so I made this free Windows ap
 
 ### Scheduled posts (experimental)
 
-Open **Scheduled posts** in the top bar to select an account, enter text, and choose a local date and time. Scheduling supports text only, and posts are processed while the app is running. The feature operates X's compose screen and may stop working if X changes it. Posting to a live X account has yet to be verified.
+Open **Scheduled posts** in the top bar to select an account, enter text, and choose a local date and time. To schedule in bulk, use **Recurring queues**. Pick an account, name the queue, set its start and end times, and paste posts separated by blank lines. You can create morning and evening queues for the same account. Each queue schedules one post at a time in the order entered, at a random minute in its local time window.
+
+Turn on **Run in background** to keep the app running in the system tray when you close the window and register it to start at Windows login. Use the tray menu to reopen the window or quit the app. Posts due while the PC is off or asleep are processed when the app next runs.
+
+Scheduling supports text only. The feature operates X's compose screen and may stop working if X changes it. Posting to a live X account has yet to be verified.
 
 ## Start using it
 

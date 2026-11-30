@@ -83,9 +83,25 @@ Previously loaded views may remain in memory when switching layouts or workspace
 
 Sign in to X in the workspace you want to use. Open **Scheduled posts** in the top bar, choose the account, enter the text and a local date and time, then select **Schedule**. The list shows each post's status and lets you delete pending posts.
 
-Scheduling supports text only. Due posts are processed while the app is running. Changes to X's compose screen may prevent the feature from working. Posting to a live X account has yet to be verified.
+### Create a recurring queue
+
+1. Under **Recurring queues**, choose an account and enter a queue name. You can create several queues for the same account, such as Morning and Evening.
+2. Set the start and end times in your device's local time. The end time must be later on the same day.
+3. Paste posts separated by blank lines, then select **Create queue**. A single line break stays inside the same post. Each post can contain 1–280 characters, with up to 200 posts per queue.
+
+Each queue picks a random minute within its window and schedules posts one at a time in the order entered. Queue progress shows how many posts have moved to the scheduled list. Check that list for posting results. Turning a queue off clears its next run. Turning it back on picks a new time for the next remaining post. The queue turns off when all its posts have been scheduled. You can manage already scheduled posts in the list after disabling or deleting a queue.
+
+### Run in the background
+
+Turn on **Run in background** in **Scheduled posts** to keep the app running in the Windows system tray when you close the window and register it to start at login. Double-click the tray icon or choose **Open** to show the window. Choose **Quit** to close the app. Turning off the setting removes the login registration.
+
+Posts due while the PC is off or asleep, or while the app is closed, are processed when the app next runs. After missed days, each recurring queue schedules one overdue post and gives its next post a future time.
+
+Scheduling supports text only. Changes to X's compose screen may prevent the feature from working. Posting to a live X account has yet to be verified.
 
 ## Updating
+
+If you use background mode, choose **Quit** from the tray menu before updating.
 
 Xnarabi **does not update automatically**. Click **Check for updates** at the top of the window to retrieve public GitHub release information. If a new version is available, select **Open GitHub Releases** and download the executable manually. You can also visit the release page directly if the check fails.
 
@@ -93,6 +109,8 @@ Xnarabi **does not update automatically**. Click **Check for updates** at the to
 - **Portable:** Close Xnarabi, download and launch the new portable executable, and delete the old executable when no longer needed. Settings and session data are stored separately in your Windows user data directory.
 
 ## Uninstalling
+
+If you use background mode, turn it off before uninstalling to remove the login registration.
 
 - **Installer:** Close Xnarabi, open Windows Settings > Apps > Installed apps, find Xnarabi and uninstall it.
 - **Portable:** Close Xnarabi and delete the downloaded executable.

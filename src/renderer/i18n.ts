@@ -21,6 +21,9 @@ type Copy = {
   scheduled: {
     title: string; account: string; chooseAccount: string; text: string; time: string;
     remaining: (count: number) => string; add: string; empty: string;
+    background: string; backgroundHint: string; queues: string; queueName: string;
+    startTime: string; endTime: string; bulkHint: string; createQueue: string; enabled: string;
+    nextRun: string; queueProgress: (next: number, total: number) => string; deleteQueue: (name: string) => string;
     appMustRun: string; experimental: string; status: Record<ScheduledPost['status'], string>;
   };
   errors: Record<string, string>;
@@ -51,10 +54,16 @@ export const copy: Record<Language, Copy> = {
     scheduled: {
       title:'予約投稿', account:'アカウント', chooseAccount:'アカウントを選択', text:'本文', time:'投稿日時（端末の現地時刻）',
       remaining:count=>count < 0 ? `${-count}文字超過` : `残り${count}文字`, add:'予約する', empty:'予約投稿はありません',
-      appMustRun:'アプリが起動していないと投稿されません。', experimental:'実験的機能です。',
+      background:'バックグラウンド実行',
+      backgroundHint:'ウィンドウを閉じてもアプリはトレイに残ります。Windowsではログイン時に自動起動を登録します。',
+      queues:'定期キュー', queueName:'キュー名', startTime:'開始時刻（現地時刻）', endTime:'終了時刻（現地時刻）',
+      bulkHint:'投稿ごとに空行で区切ります。1件の本文内では1回の改行を使えます。',
+      createQueue:'キューを作成', enabled:'有効', nextRun:'次回',
+      queueProgress:(next,total)=>`予約済み ${next}/${total}`, deleteQueue:name=>`「${name}」を削除しますか？`,
+      appMustRun:'電源オフやスリープ中に時刻を過ぎた予約は、アプリが次に動作するときに処理されます。', experimental:'実験的機能です。',
       status:{pending:'予約中', posting:'投稿中', done:'完了', failed:'失敗'}
     },
-    errors: {INVALID_POST_TEXT:'本文は1～280文字で入力してください',INVALID_SCHEDULED_TIME:'有効な投稿日時を指定してください',INVALID_SCHEDULED_DELETE:'予約中の投稿のみ削除できます',INVALID_SETTINGS:'設定が不正です',INVALID_ID:'アカウントIDが不正です',ACCOUNT_NOT_FOUND:'アカウントが見つかりません',INVALID_SENDER:'IPCの送信元が不正です',INVALID_ACTION:'操作が不正です',SUSPENDED:'休止中の画面を復帰してください',ACCOUNT_LIMIT:'管理枠は最大10個です',INVALID_DELETE:'削除指定が不正です',INVALID_ORDER:'並び順が不正です',INVALID_LAYOUT:'表示形式が不正です',INVALID_NAME:'表示名は1～60文字で入力してください',INVALID_HANDLE:'ユーザーIDは英数字と_の15文字以内で入力してください',INVALID_COLOR:'識別色が不正です',INVALID_ZOOM:'ズームは50～200%にしてください',INVALID_LANGUAGE:'言語設定が不正です'}
+    errors: {INVALID_RULE_NAME:'キュー名を入力してください',INVALID_RULE_WINDOW:'同じ日の開始時刻と、それより後の終了時刻を指定してください',INVALID_RULE_LIMIT:'1つのキューには最大200件まで登録できます',INVALID_RULE_TEXT:'各投稿の本文は1～280文字で入力してください',INVALID_RULE_ID:'キューが見つかりません',INVALID_RULE_EXHAUSTED:'このキューに残りの投稿はありません',INVALID_POST_TEXT:'本文は1～280文字で入力してください',INVALID_SCHEDULED_TIME:'有効な投稿日時を指定してください',INVALID_SCHEDULED_DELETE:'予約中の投稿のみ削除できます',INVALID_SETTINGS:'設定が不正です',INVALID_ID:'アカウントIDが不正です',ACCOUNT_NOT_FOUND:'アカウントが見つかりません',INVALID_SENDER:'IPCの送信元が不正です',INVALID_ACTION:'操作が不正です',SUSPENDED:'休止中の画面を復帰してください',ACCOUNT_LIMIT:'管理枠は最大10個です',INVALID_DELETE:'削除指定が不正です',INVALID_ORDER:'並び順が不正です',INVALID_LAYOUT:'表示形式が不正です',INVALID_NAME:'表示名は1～60文字で入力してください',INVALID_HANDLE:'ユーザーIDは英数字と_の15文字以内で入力してください',INVALID_COLOR:'識別色が不正です',INVALID_ZOOM:'ズームは50～200%にしてください',INVALID_LANGUAGE:'言語設定が不正です'}
   },
   en: {
     layouts: {single:'Single',two:'2 panes',four:'4 panes',six:'6 panes',ten:'10 panes',tabs:'Tabs'},
@@ -80,10 +89,16 @@ export const copy: Record<Language, Copy> = {
     scheduled: {
       title:'Scheduled posts', account:'Account', chooseAccount:'Choose an account', text:'Post text', time:'Post time (local time)',
       remaining:count=>count < 0 ? `${-count} characters over the limit` : `${count} characters left`, add:'Schedule', empty:'No scheduled posts',
-      appMustRun:'Posts are only sent while the app is running.', experimental:'This is an experimental feature.',
+      background:'Run in background',
+      backgroundHint:'Closing the window keeps the app running in the tray. On Windows, this registers the app to start at login.',
+      queues:'Recurring queues', queueName:'Queue name', startTime:'Start time (local)', endTime:'End time (local)',
+      bulkHint:'Separate posts with a blank line. Use single line breaks within a post.',
+      createQueue:'Create queue', enabled:'Enabled', nextRun:'Next run',
+      queueProgress:(next,total)=>`Scheduled ${next}/${total}`, deleteQueue:name=>`Delete “${name}”?`,
+      appMustRun:'Posts due while the PC is off or asleep are processed when the app next runs.', experimental:'This is an experimental feature.',
       status:{pending:'Scheduled', posting:'Posting', done:'Completed', failed:'Failed'}
     },
-    errors: {INVALID_POST_TEXT:'Enter 1–280 characters',INVALID_SCHEDULED_TIME:'Enter a valid post time',INVALID_SCHEDULED_DELETE:'Only pending posts can be deleted',INVALID_SETTINGS:'Invalid settings',INVALID_ID:'Invalid account ID',ACCOUNT_NOT_FOUND:'Account not found',INVALID_SENDER:'Invalid IPC sender',INVALID_ACTION:'Invalid action',SUSPENDED:'Resume this workspace first',ACCOUNT_LIMIT:'You can add up to 10 workspaces',INVALID_DELETE:'Invalid deletion option',INVALID_ORDER:'Invalid account order',INVALID_LAYOUT:'Invalid layout',INVALID_NAME:'Enter a display name of 1–60 characters',INVALID_HANDLE:'The X handle must be up to 15 letters, numbers, or underscores',INVALID_COLOR:'Invalid color',INVALID_ZOOM:'Zoom must be between 50% and 200%',INVALID_LANGUAGE:'Invalid language'}
+    errors: {INVALID_RULE_NAME:'Enter a queue name',INVALID_RULE_WINDOW:'Choose a start time and a later end time on the same day',INVALID_RULE_LIMIT:'A queue can contain up to 200 posts',INVALID_RULE_TEXT:'Enter 1–280 characters per post',INVALID_RULE_ID:'Queue not found',INVALID_RULE_EXHAUSTED:'This queue has no remaining posts',INVALID_POST_TEXT:'Enter 1–280 characters',INVALID_SCHEDULED_TIME:'Enter a valid post time',INVALID_SCHEDULED_DELETE:'Only pending posts can be deleted',INVALID_SETTINGS:'Invalid settings',INVALID_ID:'Invalid account ID',ACCOUNT_NOT_FOUND:'Account not found',INVALID_SENDER:'Invalid IPC sender',INVALID_ACTION:'Invalid action',SUSPENDED:'Resume this workspace first',ACCOUNT_LIMIT:'You can add up to 10 workspaces',INVALID_DELETE:'Invalid deletion option',INVALID_ORDER:'Invalid account order',INVALID_LAYOUT:'Invalid layout',INVALID_NAME:'Enter a display name of 1–60 characters',INVALID_HANDLE:'The X handle must be up to 15 letters, numbers, or underscores',INVALID_COLOR:'Invalid color',INVALID_ZOOM:'Zoom must be between 50% and 200%',INVALID_LANGUAGE:'Invalid language'}
   }
 };
 

@@ -1,11 +1,11 @@
-import type { ScheduledPost } from './scheduled';
+import type { ScheduledPost, ScheduledRule } from './scheduled';
 
 export type Layout = 'single' | 'two' | 'four' | 'six' | 'ten' | 'tabs';
 export type Language = 'ja' | 'en';
 export type Account = { id: string; name: string; handle: string; color: string; order: number; zoom: number; lastUrl?: string };
 export type Settings = { accounts: Account[]; layout: Layout; language: Language; selectedId: string | null; window: { x?: number; y?: number; width: number; height: number }; sidebarCollapsed: boolean };
 export type ViewStatus = 'unloaded' | 'visible' | 'hidden' | 'suspended';
-export type Snapshot = { settings: Settings; statuses: Record<string, ViewStatus>; scheduled: ScheduledPost[] };
+export type Snapshot = { settings: Settings; statuses: Record<string, ViewStatus>; scheduled: ScheduledPost[]; rules: ScheduledRule[]; backgroundEnabled: boolean };
 export type Action = 'home' | 'notifications' | 'profile' | 'compose' | 'reload' | 'back' | 'forward' | 'focus';
 export type Rect = { x: number; y: number; width: number; height: number };
 export const LAYOUT_COUNTS: Record<Layout, number> = { single: 1, two: 2, four: 4, six: 6, ten: 10, tabs: 1 };

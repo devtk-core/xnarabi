@@ -1,4 +1,4 @@
-import type { ScheduledInput } from '../shared/scheduled';
+import type { ScheduledInput, ScheduledRuleInput } from '../shared/scheduled';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Account, Action, Language, Layout, Rect, Snapshot } from '../shared/model';
 import type { UpdateCheck } from '../shared/updates';
@@ -7,6 +7,10 @@ const api = {
   snapshot: (): Promise<Snapshot> => ipcRenderer.invoke('snapshot'),
   addScheduled: (input: ScheduledInput): Promise<Snapshot> => ipcRenderer.invoke('scheduled:add', input),
   deleteScheduled: (id: string): Promise<Snapshot> => ipcRenderer.invoke('scheduled:delete', id),
+  addScheduledRule: (input: ScheduledRuleInput): Promise<Snapshot> => ipcRenderer.invoke('scheduled:rule-add', input),
+  deleteScheduledRule: (id: string): Promise<Snapshot> => ipcRenderer.invoke('scheduled:rule-delete', id),
+  setScheduledRuleEnabled: (id: string, enabled: boolean): Promise<Snapshot> => ipcRenderer.invoke('scheduled:rule-set-enabled', id, enabled),
+  setScheduledBackground: (enabled: boolean): Promise<Snapshot> => ipcRenderer.invoke('scheduled:background-set', enabled),
   checkUpdates: (): Promise<UpdateCheck> => ipcRenderer.invoke('updates:check'),
   openReleasePage: (): Promise<void> => ipcRenderer.invoke('updates:open'),
   saveAccount: (account: Partial<Account>) => ipcRenderer.invoke('account:save', account),

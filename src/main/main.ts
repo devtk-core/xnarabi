@@ -1,10 +1,10 @@
-import { app, BrowserWindow, ipcMain, net, session, shell, WebContentsView, type Rectangle } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, net, session, shell, Tray, WebContentsView, type Rectangle } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isUuid, languageFromLocale, normalizeSettings, partitionFor, safeExternalUrl, safeXUrl, validateAccount, visibleIds, type Account, type Action, type Language, type Layout, type Rect, type Settings, type Snapshot, type ViewStatus } from '../shared/model';
-import { nextDueScheduledPost, normalizeScheduledPosts, validateScheduledInput, type ScheduledPost } from '../shared/scheduled';
+import { materializeDueRules, nextDueScheduledPost, nextRuleOccurrence, normalizeScheduledData, validateScheduledInput, validateScheduledRuleInput, type ScheduledData, type ScheduledPost } from '../shared/scheduled';
 import { isTrustedUiUrl, xNavigationDecision } from './security';
 import { updateFromRelease, type UpdateCheck } from '../shared/updates';
 import { LEGACY_USER_DATA_DIRECTORY } from '../shared/identity';
@@ -26,7 +26,9 @@ let win: BrowserWindow;
 let settings: Settings;
 let settingsPath: string;
 let scheduledPath: string;
-let scheduled: ScheduledPost[] = [];
+let scheduled = normalizeScheduledData(null);
+let tray: Tray | undefined;
+let quitting = false;
 let scheduledTimer: NodeJS.Timeout | undefined;
 let processingScheduled = false;
 let trustedUiUrl: string;
@@ -74,11 +76,11 @@ function saveNow() {
   writeFileSync(tmp, JSON.stringify(settings, null, 2), 'utf8');
   renameSync(tmp, settingsPath);
 }
-function saveScheduled(posts: ScheduledPost[]) {
+function saveScheduled(data: ScheduledData) {
   const tmp = scheduledPath + '.tmp';
-  writeFileSync(tmp, JSON.stringify(posts, null, 2), 'utf8');
+  writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
   renameSync(tmp, scheduledPath);
-  scheduled = posts;
+  scheduled = data;
   broadcast();
 }
 function status(id: string): ViewStatus {
@@ -86,7 +88,7 @@ function status(id: string): ViewStatus {
   if (!views.has(id)) return 'unloaded';
   return visibleIds(settings).includes(id) ? 'visible' : 'hidden';
 }
-function snapshot(): Snapshot { return { settings, scheduled, statuses: Object.fromEntries(settings.accounts.map(a => [a.id, status(a.id)])) }; }
+function snapshot(): Snapshot { return { settings, scheduled: scheduled.posts, rules: scheduled.rules, backgroundEnabled: scheduled.backgroundEnabled, statuses: Object.fromEntries(settings.accounts.map(a => [a.id, status(a.id)])) }; }
 function broadcast() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
 function accountFor(id: unknown): Account {
   if (!isUuid(id)) throw new Error('INVALID_ID');
@@ -224,13 +226,18 @@ async function postScheduled(account: Account, text: string): Promise<string | u
 }
 
 async function processScheduled() {
-  if (processingScheduled) return;
-  const post = nextDueScheduledPost(scheduled, Date.now());
-  if (!post) return;
+  if (processingScheduled || quitting) return;
 
   processingScheduled = true;
   try {
-    const replace = (result: ScheduledPost) => saveScheduled(scheduled.map(item => item.id === post.id ? result : item));
+    const now = Date.now();
+    const materialized = materializeDueRules(scheduled, now, randomUUID);
+    if (materialized !== scheduled) saveScheduled(materialized);
+    const post = nextDueScheduledPost(scheduled.posts, now);
+    if (!post) return;
+    const replace = (result: ScheduledPost) => saveScheduled({
+      ...scheduled, posts: scheduled.posts.map(item => item.id === post.id ? result : item)
+    });
     const posting: ScheduledPost = { ...post, status: 'posting', error: undefined };
     replace(posting);
     const account = settings.accounts.find(item => item.id === post.accountId);
@@ -302,15 +309,50 @@ function installIpc() {
     guard(e);
     const valid = validateScheduledInput(input);
     accountFor(valid.accountId);
-    saveScheduled([...scheduled, { ...valid, id: randomUUID(), createdAt: Date.now(), status: 'pending' }]);
+    saveScheduled({ ...scheduled, posts: [...scheduled.posts, { ...valid, id: randomUUID(), createdAt: Date.now(), status: 'pending' }] });
     return snapshot();
   });
   ipcMain.handle('scheduled:delete', (e, id: unknown) => {
     guard(e);
-    if (!isUuid(id) || !scheduled.some(post => post.id === id && post.status === 'pending')) {
+    if (!isUuid(id) || !scheduled.posts.some(post => post.id === id && post.status === 'pending')) {
       throw new Error('INVALID_SCHEDULED_DELETE');
     }
-    saveScheduled(scheduled.filter(post => post.id !== id));
+    saveScheduled({ ...scheduled, posts: scheduled.posts.filter(post => post.id !== id) });
+    return snapshot();
+  });
+  ipcMain.handle('scheduled:rule-add', (e, input: unknown) => {
+    guard(e);
+    const valid = validateScheduledRuleInput(input);
+    accountFor(valid.accountId);
+    const now = Date.now();
+    const rule = { ...valid, id: randomUUID(), enabled: true, nextIndex: 0,
+      nextRunAt: nextRuleOccurrence(valid, now), createdAt: now };
+    saveScheduled({ ...scheduled, rules: [...scheduled.rules, rule] });
+    return snapshot();
+  });
+  ipcMain.handle('scheduled:rule-delete', (e, id: unknown) => {
+    guard(e);
+    if (!isUuid(id) || !scheduled.rules.some(rule => rule.id === id)) throw new Error('INVALID_RULE_ID');
+    saveScheduled({ ...scheduled, rules: scheduled.rules.filter(rule => rule.id !== id) });
+    return snapshot();
+  });
+  ipcMain.handle('scheduled:rule-set-enabled', (e, id: unknown, enabled: unknown) => {
+    guard(e);
+    if (typeof enabled !== 'boolean') throw new Error('INVALID_SETTINGS');
+    const rule = scheduled.rules.find(item => item.id === id);
+    if (!rule) throw new Error('INVALID_RULE_ID');
+    if (enabled && rule.nextIndex >= rule.texts.length) throw new Error('INVALID_RULE_EXHAUSTED');
+    if (enabled !== rule.enabled) {
+      const nextRunAt = enabled ? nextRuleOccurrence(rule, Date.now()) : null;
+      saveScheduled({ ...scheduled, rules: scheduled.rules.map(item => item.id === id ? { ...rule, enabled, nextRunAt } : item) });
+    }
+    return snapshot();
+  });
+  ipcMain.handle('scheduled:background-set', (e, enabled: unknown) => {
+    guard(e);
+    if (typeof enabled !== 'boolean') throw new Error('INVALID_SETTINGS');
+    saveScheduled({ ...scheduled, backgroundEnabled: enabled });
+    applyBackgroundMode();
     return snapshot();
   });
   ipcMain.handle('updates:check', e => { guard(e); return checkUpdates(); });
@@ -353,7 +395,7 @@ function installIpc() {
   });
   ipcMain.handle('select', (e, id: unknown) => { guard(e); accountFor(id); settings.selectedId = id as string; save(); reconcile(); return snapshot(); });
   ipcMain.handle('layout', (e, layout: unknown) => { guard(e); if (!['single','two','four','six','ten','tabs'].includes(layout as string)) throw new Error('INVALID_LAYOUT'); settings.layout = layout as Layout; save(); reconcile(); return snapshot(); });
-  ipcMain.handle('language', (e, language: unknown) => { guard(e); if (language !== 'ja' && language !== 'en') throw new Error('INVALID_LANGUAGE'); settings.language = language as Language; save(); broadcast(); return snapshot(); });
+  ipcMain.handle('language', (e, language: unknown) => { guard(e); if (language !== 'ja' && language !== 'en') throw new Error('INVALID_LANGUAGE'); settings.language = language as Language; updateTrayMenu(); save(); broadcast(); return snapshot(); });
   ipcMain.handle('sidebar', (e, value: unknown) => { guard(e); if (typeof value !== 'boolean') throw new Error('INVALID_SETTINGS'); settings.sidebarCollapsed = value; save(); broadcast(); return snapshot(); });
   ipcMain.on('rects', (e, payload: unknown) => {
     guard(e);
@@ -373,9 +415,70 @@ function installIpc() {
   ipcMain.handle('suspend', (e, id: unknown) => { guard(e); accountFor(id); cleanupView(id as string); suspended.add(id as string); broadcast(); return snapshot(); });
   ipcMain.handle('resume', (e, id: unknown) => { guard(e); accountFor(id); suspended.delete(id as string); reconcile(); return snapshot(); });
 }
-function createWindow() {
+function appIcon() {
+  return dev ? join(app.getAppPath(), 'build/icon.ico') : join(process.resourcesPath, 'icon.ico');
+}
+
+function openWindow() {
+  if (!win || win.isDestroyed()) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: settings.language === 'ja' ? '開く' : 'Open', click: openWindow },
+    { label: settings.language === 'ja' ? '終了' : 'Quit', click: () => app.quit() }
+  ]));
+}
+
+function applyBackgroundMode() {
+  const { backgroundEnabled } = scheduled;
+  if (!backgroundEnabled) {
+    tray?.destroy();
+    tray = undefined;
+  } else if (!tray) {
+    try {
+      tray = new Tray(appIcon());
+      tray.setToolTip('Xnarabi');
+      updateTrayMenu();
+      tray.on('double-click', openWindow);
+    } catch (error) {
+      tray?.destroy();
+      tray = undefined;
+      console.error('Could not create the system tray icon', error);
+    }
+  }
+  if (!dev && (process.platform === 'win32' || process.platform === 'darwin')) {
+    try {
+      const loginSettings = {
+        openAtLogin: backgroundEnabled,
+        openAsHidden: backgroundEnabled,
+        path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
+        args: ['--hidden']
+      };
+      app.setLoginItemSettings(loginSettings);
+    } catch (error) {
+      console.error('Could not update login item settings', error);
+    }
+  }
+}
+
+function startHidden() {
+  if (!tray || !scheduled.backgroundEnabled) return false;
+  if (process.argv.includes('--hidden')) return true;
+  if (process.platform !== 'darwin') return false;
+  try {
+    const login = app.getLoginItemSettings();
+    return login.wasOpenedAtLogin || ('wasOpenedAsHidden' in login && login.wasOpenedAsHidden === true);
+  } catch { return false; }
+}
+
+function createWindow(hidden = false) {
   trustedUiUrl = dev ? 'http://127.0.0.1:5173/' : pathToFileURL(join(__dirname, '../../renderer/index.html')).href;
-  win = new BrowserWindow({ ...settings.window, minWidth: 800, minHeight: 560, title: 'Xnarabi', icon: dev ? join(app.getAppPath(), 'build/icon.ico') : join(process.resourcesPath, 'icon.ico'), backgroundColor: '#0a0d14', autoHideMenuBar: true,
+  win = new BrowserWindow({ ...settings.window, minWidth: 800, minHeight: 560, title: 'Xnarabi', icon: appIcon(), show: !hidden, backgroundColor: '#0a0d14', autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, '../preload/preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-frame-navigate', event => {
@@ -387,31 +490,54 @@ function createWindow() {
   win.webContents.on('before-input-event', (e, input) => handleShortcut(e, input));
   const saveBounds = () => { if (win.isMinimized()) return; settings.window = win.getBounds(); save(); };
   win.on('resize', saveBounds); win.on('move', saveBounds);
+  win.on('close', event => {
+    if (scheduled.backgroundEnabled && tray && !quitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.on('closed', () => { for (const id of [...views.keys()]) cleanupView(id); saveNow(); });
   if (dev) void win.loadURL(trustedUiUrl); else void win.loadFile(join(__dirname, '../../renderer/index.html'));
 }
+// A second launch must not run another scheduler against the same queue file.
+const ownsScheduledQueue = app.requestSingleInstanceLock();
+if (!ownsScheduledQueue) app.quit();
+app.on('second-instance', () => { if (win && !quitting) openWindow(); });
 app.whenReady().then(() => {
+  if (!ownsScheduledQueue) return;
   settingsPath = join(app.getPath('userData'), 'settings.json');
   const systemLanguage = languageFromLocale(app.getLocale());
   try { settings = normalizeSettings(JSON.parse(readFileSync(settingsPath, 'utf8')), systemLanguage); } catch { settings = normalizeSettings(null, systemLanguage); }
   scheduledPath = join(app.getPath('userData'), 'scheduled-posts.json');
-  try { scheduled = normalizeScheduledPosts(JSON.parse(readFileSync(scheduledPath, 'utf8'))); }
+  let legacyScheduled = false;
+  try {
+    const stored: unknown = JSON.parse(readFileSync(scheduledPath, 'utf8'));
+    legacyScheduled = Array.isArray(stored);
+    scheduled = normalizeScheduledData(stored);
+  }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Could not read the scheduled posts queue', error);
   }
-  if (scheduled.some(post => post.status === 'posting')) {
-    const recovered = scheduled.map(post => post.status === 'posting'
+  if (legacyScheduled || scheduled.posts.some(post => post.status === 'posting')) {
+    const posts = scheduled.posts.map(post => post.status === 'posting'
       ? { ...post, status: 'failed' as const, error: 'INTERRUPTED' }
       : post);
+    const recovered = { ...scheduled, posts };
     try { saveScheduled(recovered); }
     catch (error) {
       scheduled = recovered;
-      console.error('Could not save the recovered scheduled posts queue', error);
+      console.error('Could not migrate or recover the scheduled posts queue', error);
     }
   }
-  installIpc(); createWindow();
+  installIpc();
+  applyBackgroundMode();
+  createWindow(startHidden());
+  void processScheduled();
   scheduledTimer = setInterval(() => void processScheduled(), 20000);
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  app.on('activate', () => {
+    if (scheduled.backgroundEnabled) openWindow();
+    else if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { clearInterval(scheduledTimer); });
+app.on('before-quit', () => { quitting = true; clearInterval(scheduledTimer); });
